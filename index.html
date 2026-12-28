@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ระบบสร้างใบปะหน้าพัสดุ & QR พร้อมเพย์</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Font: Sarabun -->
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- JsBarcode for CODE128 -->
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+  <!-- QRCode.js for PromptPay QR -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- html2canvas for Downloading PNG -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+  <style>
+    body { font-family: 'Sarabun', sans-serif; }
+    
+    /* ขนาดใบปะหน้ามาตรฐาน */
+    .size-100x150 { width: 100mm; min-height: 150mm; }
+    .size-a6 { width: 105mm; min-height: 148mm; }
+
+    /* จัดให้ QR Code อยู่ตรงกลางและไม่ล้นกรอบ */
+    #qrcode img, #qrcode canvas {
+      margin: 0 auto;
+      display: block;
+      max-width: 100%;
+      height: auto !important;
+    }
+
+    /* ตั้งค่าสำหรับหน้าพิมพ์ (Print / Save as PDF) */
+    @media print {
+      body { background: white !important; padding: 0 !important; margin: 0 !important; }
+      body * { visibility: hidden; }
+      #label-preview-wrapper, #label-preview-wrapper * { visibility: visible; }
+      #label-preview-wrapper {
+        position: fixed;
+        left: 0;
+        top: 0;
+        margin: 0 !important;
+        padding: 0 !important;
+        box-shadow: none !important;
+        border: 2px solid #000 !important;
+      }
+      @page {
+        margin: 0;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 min-h-screen p-4 md:p-6 lg:p-8 text-slate-800">
+
+  <!-- Toast Message Box (แทน alert) -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg text-sm font-medium transition-opacity duration-300 flex items-center gap-2">
+    <span id="toast-icon">✅</span>
+    <span id="toast-msg">ดำเนินการสำเร็จ</span>
+  </div>
+
+  <div class="max-w-7xl mx-auto">
+    <!-- Header Bar -->
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 md:p-5 mb-6 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+      <div>
+        <h1 class="text-xl md:text-2xl font-extrabold text-slate-900 flex items-center gap-2">
+          <span>📦</span> ระบบสร้างเทมเพลทใบปะหน้าพัสดุ
+        </h1>
+        <p class="text-xs md:text-sm text-slate-500 mt-0.5">
+          รองรับบาร์โค้ด CODE128, QR Code พร้อมเพย์ (สแกนได้จริง), ดาวน์โหลด PNG และสั่งพิมพ์ขนาดมาตรฐาน
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+        <select id="label-size" onchange="changeSize()" class="flex-1 sm:flex-none border border-slate-300 rounded-xl px-3 py-2.5 bg-slate-50 text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+          <option value="size-100x150">100 × 150 มม. (Thermal)</option>
+          <option value="size-a6">A6 (105 × 148 มม.)</option>
+        </select>
+
+        <button onclick="downloadPNG()" id="btn-download" class="flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl font-bold shadow-sm transition flex items-center justify-center gap-2 text-sm cursor-pointer">
+          <span>🖼️</span> ดาวน์โหลด PNG
+        </button>
+
+        <button onclick="window.print()" class="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl font-bold shadow-sm transition flex items-center justify-center gap-2 text-sm cursor-pointer">
+          <span>🖨️</span> พิมพ์ / บันทึก PDF
+        </button>
+      </div>
+    </div>
+
+    <!-- Main Content Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+      
+      <!-- ฝั่งซ้าย: ฟอร์มกรอกข้อมูล -->
+      <div class="lg:col-span-7 bg-white p-5 md:p-6 rounded-2xl shadow-sm border border-slate-200 space-y-6">
+        
+        <!-- 1. ข้อมูลขนส่งและพัสดุ -->
+        <section class="pb-5 border-b border-slate-100 space-y-4">
+          <h2 class="text-sm font-extrabold text-slate-800 uppercase tracking-wide flex items-center gap-2">
+            <span class="w-6 h-6 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs">1</span>
+            ข้อมูลขนส่งและพัสดุ
+          </h2>
+          
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">บริษัทขนส่ง</label>
+              <input type="text" id="in-courier" list="courier-list" value="FLASH EXPRESS" oninput="updateLabel()" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none">
+              <datalist id="courier-list">
+                <option value="FLASH EXPRESS">
+                <option value="KERRY EXPRESS">
+                <option value="J&T EXPRESS">
+                <option value="ไปรษณีย์ไทย (EMS)">
+                <option value="SPX EXPRESS">
+                <option value="NIM EXPRESS">
+              </datalist>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">หมายเลขพัสดุ (Tracking No.)</label>
+              <input type="text" id="in-tracking" value="TH01234567890A" oninput="updateLabel()" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm font-mono font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none">
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">รูปแบบการชำระเงิน</label>
+              <select id="in-payment" onchange="toggleCOD(); updateLabel();" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                <option value="PAID">ชำระแล้ว (PAID)</option>
+                <option value="COD">เก็บเงินปลายทาง (COD)</option>
+              </select>
+            </div>
+            <div id="cod-amount-box" class="hidden">
+              <label class="block text-xs font-bold text-red-600 mb-1">ยอดเก็บเงินปลายทาง (บาท)</label>
+              <input type="number" id="in-cod" value="490" min="0" step="0.01" oninput="updateLabel()" class="w-full border border-red-300 bg-red-50/50 rounded-xl px-3 py-2 text-sm font-extrabold text-red-700 focus:ring-2 focus:ring-red-500 focus:outline-none">
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. ข้อมูลผู้ส่ง -->
+        <section class="pb-5 border-b border-slate-100 space-y-3">
+          <h2 class="text-sm font-extrabold text-slate-800 uppercase tracking-wide flex items-center gap-2">
+            <span class="w-6 h-6 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs">2</span>
+            ข้อมูลผู้ส่ง (FROM)
+          </h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input type="text" id="in-sender-name" value="ร้านค้าตัวอย่าง ออนไลน์" placeholder="ชื่อร้าน / ชื่อผู้ส่ง" oninput="updateLabel()" class="border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+            <input type="text" id="in-sender-phone" value="081-234-5678" placeholder="เบอร์โทรศัพท์" oninput="updateLabel()" class="border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+          </div>
+          <textarea id="in-sender-address" rows="2" placeholder="ที่อยู่ผู้ส่ง" oninput="updateLabel()" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">123/45 ถนนมิตรภาพ ตำบลในเมือง อำเภอเมือง จังหวัดขอนแก่น 40000</textarea>
+        </section>
+
+        <!-- 3. ข้อมูลผู้รับ -->
+        <section class="pb-5 border-b border-slate-100 space-y-3">
+          <h2 class="text-sm font-extrabold text-slate-800 uppercase tracking-wide flex items-center gap-2">
+            <span class="w-6 h-6 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs">3</span>
+            ข้อมูลผู้รับ (TO)
+          </h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input type="text" id="in-receiver-name" value="คุณสมชาย ใจดี" placeholder="ชื่อผู้รับ" oninput="updateLabel()" class="border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+            <input type="text" id="in-receiver-phone" value="089-999-8888" placeholder="เบอร์โทรศัพท์" oninput="updateLabel()" class="border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+          </div>
+          <textarea id="in-receiver-address" rows="2" placeholder="ที่อยู่ผู้รับ" oninput="updateLabel()" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">99/10 หมู่บ้านสุขสบาย ซอย 5 ถนนแจ้งวัฒนะ แขวงทุ่งสองห้อง เขตหลักสี่ กรุงเทพมหานคร</textarea>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">รหัสไปรษณีย์ (แสดงตัวใหญ่)</label>
+              <input type="text" id="in-receiver-zip" value="10210" maxlength="5" oninput="updateLabel()" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm font-extrabold tracking-widest focus:ring-2 focus:ring-blue-500 focus:outline-none">
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">หมายเหตุ / รายละเอียดสินค้า</label>
+              <input type="text" id="in-note" value="ระวังแตก ห้ามโยน (เสื้อยืด 2 ตัว)" oninput="updateLabel()" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. ตั้งค่า QR Code พร้อมเพย์ -->
+        <section class="space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-extrabold text-slate-800 uppercase tracking-wide flex items-center gap-2">
+              <span class="w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs">4</span>
+              QR Code พร้อมเพย์ (EMVCo มาตรฐานสแกนได้จริง)
+            </h2>
+            <label class="inline-flex items-center cursor-pointer">
+              <input type="checkbox" id="in-enable-qr" checked onchange="toggleQRFields(); updateLabel();" class="sr-only peer">
+              <div class="relative w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
+              <span class="ms-2 text-xs font-bold text-slate-700">แสดง QR</span>
+            </label>
+          </div>
+
+          <div id="qr-fields-box" class="bg-indigo-50/60 border border-indigo-100 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-bold text-indigo-900 mb-1">เบอร์โทร หรือ เลขบัตรประชาชนพร้อมเพย์</label>
+              <input type="text" id="in-pp-id" value="0812345678" placeholder="เช่น 0812345678 หรือ 1100000000000" oninput="updateLabel()" class="w-full border border-indigo-200 bg-white rounded-xl px-3 py-2 text-sm font-mono font-semibold focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-indigo-900 mb-1">ยอดเงินใน QR Code (บาท)</label>
+              <div class="flex gap-2">
+                <input type="number" id="in-pp-amount" value="" min="0" step="0.01" placeholder="เว้นว่าง = ผู้จ่ายกรอกเอง" oninput="updateLabel()" class="w-full border border-indigo-200 bg-white rounded-xl px-3 py-2 text-sm font-semibold focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+              </div>
+              <label class="inline-flex items-center mt-2 cursor-pointer">
+                <input type="checkbox" id="in-pp-sync-cod" onchange="updateLabel()" class="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500">
+                <span class="ms-1.5 text-xs font-medium text-indigo-800">ดึงยอดเงินจาก COD อัตโนมัติ (เมื่อเลือก COD)</span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+      </div>
+
+      <!-- ฝั่งขวา: พรีวิวใบปะหน้า (Live Preview) -->
+      <div class="lg:col-span-5 flex flex-col items-center overflow-x-auto pb-4">
+        <div class="flex items-center gap-2 mb-3">
+          <span class="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+          <p class="text-xs font-bold text-slate-500 uppercase tracking-wider">ตัวอย่างใบปะหน้าพัสดุ (Live Preview)</p>
+        </div>
+        
+        <!-- กรอบใบปะหน้าที่จะถูก Export / Print -->
+        <div id="label-preview-wrapper" class="bg-white shadow-xl border-2 border-black size-100x150 flex flex-col justify-between text-black overflow-hidden shrink-0">
+          
+          <div>
+            <!-- ส่วนหัว: ชื่อขนส่ง + สถานะ -->
+            <div class="flex justify-between items-center border-b-2 border-black px-3 py-2.5 bg-white">
+              <div class="font-extrabold text-xl tracking-tight uppercase leading-none" id="out-courier">FLASH EXPRESS</div>
+              <div id="out-badge" class="border-2 border-black px-2 py-0.5 font-extrabold text-xs rounded">
+                PAID
+              </div>
+            </div>
+
+            <!-- ส่วนบาร์โค้ด CODE128 -->
+            <div class="border-b-2 border-black py-2 px-3 flex flex-col items-center justify-center bg-white">
+              <svg id="barcode" class="w-full max-h-14"></svg>
+            </div>
+
+            <!-- ส่วนผู้ส่ง -->
+            <div class="border-b-2 border-black px-3 py-2 text-[11px] leading-snug">
+              <div class="font-bold text-slate-700">ผู้ส่ง (FROM):</div>
+              <div class="font-bold text-xs" id="out-sender-name">ร้านค้าตัวอย่าง ออนไลน์</div>
+              <div id="out-sender-address">123/45 ถนนมิตรภาพ ตำบลในเมือง อำเภอเมือง จังหวัดขอนแก่น 40000</div>
+              <div class="font-bold mt-0.5">โทร: <span id="out-sender-phone">081-234-5678</span></div>
+            </div>
+
+            <!-- ส่วนผู้รับ -->
+            <div class="px-3 py-2.5 leading-snug">
+              <div class="font-bold text-xs mb-0.5">ผู้รับ (TO):</div>
+              <div class="font-extrabold text-lg leading-tight" id="out-receiver-name">คุณสมชาย ใจดี</div>
+              <div class="text-xs font-semibold mt-1" id="out-receiver-address">99/10 หมู่บ้านสุขสบาย ซอย 5 ถนนแจ้งวัฒนะ แขวงทุ่งสองห้อง เขตหลักสี่ กรุงเทพมหานคร</div>
+              <div class="font-extrabold text-sm mt-1">โทร: <span id="out-receiver-phone">089-999-8888</span></div>
+            </div>
+          </div>
+
+          <!-- ส่วนล่าง: QR Code + COD + รหัสไปรษณีย์ -->
+          <div>
+            <!-- แถบยอดเงิน COD -->
+            <div id="out-cod-bar" class="hidden border-t-2 border-black bg-black text-white px-3 py-1 flex justify-between items-center">
+              <span class="font-bold text-xs tracking-wide">เก็บเงินปลายทาง (COD)</span>
+              <span class="font-extrabold text-lg leading-none" id="out-cod-amount">฿490.00</span>
+            </div>
+
+            <!-- ส่วนหมายเหตุ + QR พร้อมเพย์ -->
+            <div class="border-t-2 border-black p-2 flex items-center justify-between gap-2 min-h-[82px]">
+              <!-- ด้านซ้าย: หมายเหตุ & รหัสไปรษณีย์ -->
+              <div class="flex-1 flex flex-col justify-between h-full">
+                <div class="text-[10px] leading-tight mb-2">
+                  <span class="font-bold block">หมายเหตุ:</span>
+                  <span id="out-note">ระวังแตก ห้ามโยน (เสื้อยืด 2 ตัว)</span>
+                </div>
+                <div class="pt-1 border-t border-black flex items-baseline justify-between">
+                  <span class="text-[10px] font-bold">รหัสไปรษณีย์</span>
+                  <span class="font-extrabold text-3xl tracking-widest leading-none" id="out-receiver-zip">10210</span>
+                </div>
+              </div>
+
+              <!-- ด้านขวา: QR Code พร้อมเพย์ -->
+              <div id="out-qr-container" class="border-l border-black pl-2 flex flex-col items-center justify-center shrink-0 w-[86px]">
+                <div class="text-[8px] font-extrabold tracking-tighter uppercase text-center leading-none mb-1 bg-black text-white px-1 py-0.5 w-full">
+                  PromptPay
+                </div>
+                <div id="qrcode" class="bg-white p-0.5"></div>
+                <div id="out-qr-amount-text" class="text-[8px] font-bold text-center mt-0.5 leading-none">
+                  สแกนจ่าย
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    let qrCodeInstance = null;
+
+    // ฟังก์ชันแสดงข้อความแจ้งเตือน (Toast)
+    function showToast(message, isError = false) {
+      const toast = document.getElementById('toast');
+      const toastMsg = document.getElementById('toast-msg');
+      const toastIcon = document.getElementById('toast-icon');
+      
+      toastMsg.innerText = message;
+      toastIcon.innerText = isError ? '⚠️' : '✅';
+      toast.classList.remove('hidden');
+      
+      setTimeout(() => {
+        toast.classList.add('hidden');
+      }, 3000);
+    }
+
+    // สลับการแสดงผลช่องกรอก COD
+    function toggleCOD() {
+      const payment = document.getElementById('in-payment').value;
+      const codBox = document.getElementById('cod-amount-box');
+      codBox.classList.toggle('hidden', payment !== 'COD');
+    }
+
+    // สลับการแสดงผลช่องตั้งค่า QR
+    function toggleQRFields() {
+      const enabled = document.getElementById('in-enable-qr').checked;
+      document.getElementById('qr-fields-box').classList.toggle('opacity-50', !enabled);
+      document.getElementById('qr-fields-box').classList.toggle('pointer-events-none', !enabled);
+    }
+
+    // เปลี่ยนขนาดกระดาษ
+    function changeSize() {
+      const size = document.getElementById('label-size').value;
+      const wrapper = document.getElementById('label-preview-wrapper');
+      wrapper.classList.remove('size-100x150', 'size-a6');
+      wrapper.classList.add(size);
+    }
+
+    /**
+     * ฟังก์ชันสร้าง PromptPay EMVCo Payload (CRC16-CCITT)
+     * รองรับเบอร์โทรศัพท์ (10 หลัก) และเลขบัตรประชาชน / e-Wallet (13-15 หลัก)
+     */
+    function generatePromptPayPayload(target, amount) {
+      function formatField(id, value) {
+        const len = value.length.toString().padStart(2, '0');
+        return id + len + value;
+      }
+
+      function crc16(str) {
+        let crc = 0xFFFF;
+        for (let i = 0; i < str.length; i++) {
+          crc ^= str.charCodeAt(i) << 8;
+          for (let j = 0; j < 8; j++) {
+            if ((crc & 0x8000) !== 0) {
+              crc = ((crc << 1) ^ 0x1021) & 0xFFFF;
+            } else {
+              crc = (crc << 1) & 0xFFFF;
+            }
+          }
+        }
+        return crc.toString(16).toUpperCase().padStart(4, '0');
+      }
+
+      const cleaned = target.replace(/[^0-9]/g, '');
+      if (!cleaned) return '';
+
+      let targetType = '';
+      let formattedTarget = cleaned;
+
+      if (cleaned.length >= 15) {
+        targetType = '03'; // e-Wallet ID
+      } else if (cleaned.length === 13) {
+        targetType = '02'; // National ID / Tax ID
+      } else if (cleaned.length === 10 && cleaned.startsWith('0')) {
+        targetType = '01'; // Mobile Number
+        formattedTarget = '0066' + cleaned.substring(1);
+      } else {
+        targetType = '01';
+        formattedTarget = cleaned;
+      }
+
+      const merchantInfo = formatField('00', 'A000000677010111') + formatField(targetType, formattedTarget);
+      
+      let payload = '';
+      payload += formatField('00', '01'); // Payload Format Indicator
+      payload += formatField('01', amount && Number(amount) > 0 ? '12' : '11'); // 12 = Dynamic (ระบุยอด), 11 = Static (ไม่ระบุยอด)
+      payload += formatField('29', merchantInfo); // Merchant Account Information
+      payload += formatField('58', 'TH'); // Country Code
+      payload += formatField('53', '764'); // Currency Code (THB)
+
+      if (amount && Number(amount) > 0) {
+        payload += formatField('54', Number(amount).toFixed(2));
+      }
+
+      payload += '6304'; // CRC ID & Length
+      payload += crc16(payload);
+
+      return payload;
+    }
+
+    // อัปเดตข้อมูลใบปะหน้าทั้งหมดแบบเรียลไทม์
+    function updateLabel() {
+      // 1. ข้อความทั่วไป
+      document.getElementById('out-courier').innerText = document.getElementById('in-courier').value || '-';
+      document.getElementById('out-sender-name').innerText = document.getElementById('in-sender-name').value || '-';
+      document.getElementById('out-sender-phone').innerText = document.getElementById('in-sender-phone').value || '-';
+      document.getElementById('out-sender-address').innerText = document.getElementById('in-sender-address').value || '-';
+
+      document.getElementById('out-receiver-name').innerText = document.getElementById('in-receiver-name').value || '-';
+      document.getElementById('out-receiver-phone').innerText = document.getElementById('in-receiver-phone').value || '-';
+      document.getElementById('out-receiver-address').innerText = document.getElementById('in-receiver-address').value || '-';
+      document.getElementById('out-receiver-zip').innerText = document.getElementById('in-receiver-zip').value || '-----';
+      document.getElementById('out-note').innerText = document.getElementById('in-note').value || '-';
+
+      // 2. สถานะชำระเงิน (PAID / COD)
+      const payment = document.getElementById('in-payment').value;
+      const badge = document.getElementById('out-badge');
+      const codBar = document.getElementById('out-cod-bar');
+      const codValue = Number(document.getElementById('in-cod').value || 0);
+
+      if (payment === 'COD') {
+        badge.innerText = 'COD';
+        badge.classList.add('bg-black', 'text-white');
+        codBar.classList.remove('hidden');
+        document.getElementById('out-cod-amount').innerText = `฿${codValue.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      } else {
+        badge.innerText = 'PAID';
+        badge.classList.remove('bg-black', 'text-white');
+        codBar.classList.add('hidden');
+      }
+
+      // 3. สร้างบาร์โค้ด CODE128
+      const tracking = document.getElementById('in-tracking').value.trim();
+      if (tracking) {
+        try {
+          JsBarcode("#barcode", tracking, {
+            format: "CODE128",
+            width: 2,
+            height: 40,
+            displayValue: true,
+            fontSize: 13,
+            margin: 0
+          });
+        } catch (e) {
+          console.error("Barcode generation error:", e);
+        }
+      }
+
+      // 4. สร้าง QR Code พร้อมเพย์
+      const qrEnabled = document.getElementById('in-enable-qr').checked;
+      const qrContainer = document.getElementById('out-qr-container');
+      const qrEl = document.getElementById('qrcode');
+      const qrAmountText = document.getElementById('out-qr-amount-text');
+
+      if (!qrEnabled) {
+        qrContainer.classList.add('hidden');
+        return;
+      }
+
+      const ppId = document.getElementById('in-pp-id').value.trim();
+      const syncCOD = document.getElementById('in-pp-sync-cod').checked;
+      let ppAmount = document.getElementById('in-pp-amount').value;
+
+      if (syncCOD && payment === 'COD') {
+        ppAmount = codValue > 0 ? codValue.toString() : '';
+        document.getElementById('in-pp-amount').disabled = true;
+      } else {
+        document.getElementById('in-pp-amount').disabled = false;
+      }
+
+      const payload = generatePromptPayPayload(ppId, ppAmount);
+      
+      if (payload) {
+        qrContainer.classList.remove('hidden');
+        qrEl.innerHTML = ''; // ล้างของเดิมก่อนวาดใหม่
+        qrCodeInstance = new QRCode(qrEl, {
+          text: payload,
+          width: 68,
+          height: 68,
+          colorDark: "#000000",
+          colorLight: "#ffffff",
+          correctLevel: QRCode.CorrectLevel.M
+        });
+
+        if (ppAmount && Number(ppAmount) > 0) {
+          qrAmountText.innerText = `฿${Number(ppAmount).toLocaleString('th-TH')}`;
+        } else {
+          qrAmountText.innerText = 'สแกนจ่าย';
+        }
+      } else {
+        qrContainer.classList.add('hidden');
+      }
+    }
+
+    // ฟังก์ชันดาวน์โหลดใบปะหน้าเป็นไฟล์ PNG ความละเอียดสูง
+    async function downloadPNG() {
+      const btn = document.getElementById('btn-download');
+      const target = document.getElementById('label-preview-wrapper');
+      const tracking = document.getElementById('in-tracking').value.trim() || 'shipping-label';
+
+      try {
+        btn.disabled = true;
+        btn.innerHTML = '<span>⏳</span> กำลังสร้างไฟล์...';
+
+        const canvas = await html2canvas(target, {
+          scale: 3, // ความละเอียดสูงเหมาะสำหรับพิมพ์
+          backgroundColor: '#ffffff',
+          useCORS: true,
+          logging: false
+        });
+
+        const link = document.createElement('a');
+        link.download = `${tracking}.png`;
+        link.href = canvas.toDataURL('image/png');
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+
+        showToast(`ดาวน์โหลด ${tracking}.png เรียบร้อยแล้ว`);
+      } catch (err) {
+        console.error(err);
+        showToast('เกิดข้อผิดพลาดในการสร้างรูปภาพ PNG', true);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<span>🖼️</span> ดาวน์โหลด PNG';
+      }
+    }
+
+    // รันครั้งแรกเมื่อโหลดหน้าเว็บเสร็จ
+    window.onload = function() {
+      toggleCOD();
+      toggleQRFields();
+      updateLabel();
+    };
+  </script>
+</body>
+</html>
